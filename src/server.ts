@@ -229,7 +229,14 @@ function createSseStream(signal: AbortSignal) {
 	return { response, send, close };
 }
 
-const runtime = new PiWebRuntime();
+const idleTimeoutMin = Number.parseInt(process.env.PI_WEB_IDLE_TIMEOUT_MIN ?? "30", 10);
+const idleTimeoutMs = Number.isFinite(idleTimeoutMin) && idleTimeoutMin > 0 ? idleTimeoutMin * 60_000 : 0;
+const runtime = new PiWebRuntime({ idleTimeoutMs });
+if (idleTimeoutMs > 0) {
+	console.log(`Idle session sweep enabled: ${idleTimeoutMin}min timeout (set PI_WEB_IDLE_TIMEOUT_MIN=0 to disable).`);
+} else {
+	console.log("Idle session sweep disabled (PI_WEB_IDLE_TIMEOUT_MIN=0).");
+}
 const faceId = new FaceIdService();
 const { host, port, token, tls } = parseArgs(process.argv);
 const requiresAuth = !isLoopbackHost(host) && !isTailnetHost(host);
@@ -436,6 +443,16 @@ Bun.serve({
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return errorResponse(message, 400);
+			}
+		}
+
+		if (req.method === "POST" && url.pathname === "/api/sessions/cleanup") {
+			try {
+				const result = await runtime.releaseAllIdle();
+				return json(result, 200);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return errorResponse(message, 500);
 			}
 		}
 

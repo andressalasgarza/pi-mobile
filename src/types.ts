@@ -151,7 +151,7 @@ export type SseEvent =
 	| { type: "agent_event"; event: AgentSessionEvent }
 	| { type: "state_patch"; patch: ApiSessionPatch }
 	| { type: "controller_changed"; controllerClientId: string | null }
-	| { type: "released"; byClientId: string }
+	| { type: "released"; byClientId?: string; idle?: boolean }
 	| {
 			type: "slash_result";
 			command: string;

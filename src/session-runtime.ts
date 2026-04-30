@@ -170,12 +170,39 @@ function serializeSessionSummary(entry: {
 	};
 }
 
+export interface PiWebRuntimeOptions {
+	/** Auto-release idle sessions after this many ms with no clients + no streaming. 0 disables. */
+	idleTimeoutMs?: number;
+	/** How often to run the idle sweep. */
+	sweepIntervalMs?: number;
+}
+
 export class PiWebRuntime {
 	private runningById = new Map<string, RunningSession>();
 	private runningByPath = new Map<string, string>();
 	private authStorage = createAuthStorage();
 	private modelRegistry = createModelRegistry(this.authStorage);
 	private repoStorePath = join(homedir(), ".pi", "agent", "pi-web", "repos.json");
+	private idleTimeoutMs: number;
+	private sweepTimer: ReturnType<typeof setInterval> | null = null;
+
+	constructor(options: PiWebRuntimeOptions = {}) {
+		this.idleTimeoutMs = Math.max(0, options.idleTimeoutMs ?? 0);
+		const sweepInterval = Math.max(5_000, options.sweepIntervalMs ?? 60_000);
+		if (this.idleTimeoutMs > 0) {
+			this.sweepTimer = setInterval(() => {
+				void this.sweepIdle();
+			}, sweepInterval);
+			if (typeof this.sweepTimer.unref === "function") this.sweepTimer.unref();
+		}
+	}
+
+	dispose(): void {
+		if (this.sweepTimer) {
+			clearInterval(this.sweepTimer);
+			this.sweepTimer = null;
+		}
+	}
 
 	private async loadReposFromDisk(): Promise<string[]> {
 		try {
@@ -573,8 +600,19 @@ export class PiWebRuntime {
 			throw new Error("session_not_running");
 		}
 		this.assertController(runtime, request.clientId);
+		await this.releaseInternal(sessionId, runtime, { byClientId: request.clientId });
+	}
 
-		this.broadcast(sessionId, { type: "released", byClientId: request.clientId });
+	private async releaseInternal(
+		sessionId: string,
+		runtime: RunningSession,
+		reason: { byClientId?: string; idle?: boolean },
+	): Promise<void> {
+		this.broadcast(sessionId, {
+			type: "released",
+			byClientId: reason.byClientId,
+			idle: reason.idle === true ? true : undefined,
+		});
 
 		for (const client of runtime.clients.values()) {
 			client.close();
@@ -595,6 +633,47 @@ export class PiWebRuntime {
 		if (runtime.sessionFile) {
 			this.runningByPath.delete(runtime.sessionFile);
 		}
+	}
+
+	private isIdle(runtime: RunningSession, now: number): boolean {
+		if (this.idleTimeoutMs <= 0) return false;
+		if (runtime.clients.size > 0) return false;
+		if (runtime.session.isStreaming) return false;
+		return now - runtime.modifiedAtMs >= this.idleTimeoutMs;
+	}
+
+	async sweepIdle(): Promise<{ released: string[] }> {
+		const now = Date.now();
+		const victims: Array<[string, RunningSession]> = [];
+		for (const [sessionId, runtime] of this.runningById.entries()) {
+			if (this.isIdle(runtime, now)) victims.push([sessionId, runtime]);
+		}
+		for (const [sessionId, runtime] of victims) {
+			try {
+				await this.releaseInternal(sessionId, runtime, { idle: true });
+			} catch (err) {
+				console.error(`[idle-sweep] failed to release ${sessionId}:`, err);
+			}
+		}
+		return { released: victims.map(([id]) => id) };
+	}
+
+	async releaseAllIdle(): Promise<{ released: string[] }> {
+		const now = Date.now();
+		const victims: Array<[string, RunningSession]> = [];
+		for (const [sessionId, runtime] of this.runningById.entries()) {
+			if (runtime.clients.size === 0 && !runtime.session.isStreaming) {
+				victims.push([sessionId, runtime]);
+			}
+		}
+		for (const [sessionId, runtime] of victims) {
+			try {
+				await this.releaseInternal(sessionId, runtime, { idle: true });
+			} catch (err) {
+				console.error(`[release-all-idle] failed to release ${sessionId}:`, err);
+			}
+		}
+		return { released: victims.map(([id]) => id) };
 	}
 
 	private registerSession(session: AgentSession, cwd: string, controllerClientId: string): RunningSession {
