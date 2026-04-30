@@ -492,3 +492,63 @@
       }
       .sidebar.open { transform: translateX(0); }
     }
+
+    /* Slash command picker */
+    .slash-picker {
+      display: flex;
+      flex-direction: column;
+      max-height: 240px;
+      overflow-y: auto;
+      margin: 0 4px 4px 4px;
+      border: 1px solid #2a3840;
+      border-radius: 8px;
+      background: #0f141d;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+      z-index: 25;
+    }
+    .slash-picker[hidden] { display: none; }
+    .slash-picker-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: transparent;
+      color: #cbd5e1;
+      border: 0;
+      border-bottom: 1px solid #1a2530;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .slash-picker-row:last-child { border-bottom: 0; }
+    .slash-picker-row:hover, .slash-picker-row.active {
+      background: #1a2433;
+      color: #e2e8f0;
+    }
+    .slash-picker-name {
+      color: #93c5fd;
+      font-weight: 600;
+      min-width: 110px;
+    }
+    .slash-picker-desc {
+      flex: 1;
+      color: #94a3b8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .slash-picker-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #1f2937;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .slash-picker-tag.tag-builtin { background: #1e3a5f; color: #bfdbfe; }
+    .slash-picker-tag.tag-prompt  { background: #3b2a5a; color: #ddd6fe; }
+    .slash-picker-tag.tag-skill   { background: #1f3a2a; color: #bbf7d0; }
+    .slash-picker-tag.tag-extension { background: #3a2a1a; color: #fde68a; }
+

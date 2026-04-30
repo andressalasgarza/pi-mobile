@@ -11,6 +11,7 @@ export function createSessionController({
 	onCloseMenu,
 	onSidebarClose,
 	onSidebarRefresh,
+	onSlashAction,
 }) {
 	let activeSessionId = null;
 	let activeState = null;
@@ -87,6 +88,7 @@ export function createSessionController({
 			activeState = null;
 			controllerClientId = null;
 			role = "viewer";
+			pendingPrompt = false;
 
 			chatView.renderReleased({ cliCommand: cmd });
 			onStateChange();
@@ -96,6 +98,26 @@ export function createSessionController({
 
 		if (event.type === "agent_event") {
 			handleAgentEvent(event.event);
+			return;
+		}
+
+		if (event.type === "slash_result") {
+			const kind = event.ok ? "info" : "error";
+			const lines = [];
+			if (event.title) lines.push(event.title);
+			if (event.message) lines.push(event.message);
+			if (lines.length === 0) lines.push(event.ok ? `/${event.command} ok` : `/${event.command} failed`);
+			chatView.appendNotice(lines.join("\n"), kind);
+
+			if (Array.isArray(event.actions) && typeof onSlashAction === "function") {
+				for (const action of event.actions) {
+					try {
+						onSlashAction(action);
+					} catch (e) {
+						console.error("slash action failed", e);
+					}
+				}
+			}
 			return;
 		}
 	}

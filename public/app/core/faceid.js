@@ -1,5 +1,30 @@
 let simpleWebAuthnPromise = null;
 
+const FACEID_GRACE_KEY = "pi-web:faceid:grace-until";
+const FACEID_GRACE_MS = 60 * 60 * 1000; // 1 hour
+
+function graceActive() {
+        try {
+                const raw = localStorage.getItem(FACEID_GRACE_KEY);
+                if (!raw) return false;
+                const until = Number.parseInt(raw, 10);
+                if (!Number.isFinite(until)) return false;
+                if (Date.now() < until) return true;
+                localStorage.removeItem(FACEID_GRACE_KEY);
+                return false;
+        } catch {
+                return false;
+        }
+}
+
+function extendGrace() {
+        try {
+                localStorage.setItem(FACEID_GRACE_KEY, String(Date.now() + FACEID_GRACE_MS));
+        } catch {
+                // ignore (private mode, etc)
+        }
+}
+
 function loadSimpleWebAuthn() {
         if (!simpleWebAuthnPromise) {
                 simpleWebAuthnPromise = import("/vendor/simplewebauthn/browser/esm/index.js");
@@ -71,6 +96,10 @@ export function installFaceIdGuard({ api }) {
 
         async function ensureUnlocked() {
                 if (!locked || inFlight) return;
+                if (graceActive()) {
+                        setLocked(false);
+                        return;
+                }
                 inFlight = true;
                 setStatus("Prompting Face ID…");
                 try {
@@ -87,6 +116,7 @@ export function installFaceIdGuard({ api }) {
                         }
                         setStatus("Confirm with Face ID to unlock.");
                         await runAuthentication();
+                        extendGrace();
                         setLocked(false);
                 } catch (error) {
                         setLocked(true);
@@ -97,6 +127,10 @@ export function installFaceIdGuard({ api }) {
         }
 
         function lockAndRequirePresence() {
+                if (graceActive()) {
+                        setLocked(false);
+                        return;
+                }
                 setLocked(true);
                 setStatus("Prompting Face ID…");
                 void ensureUnlocked();
