@@ -23,7 +23,7 @@ interface ServerArgs {
 	host: string;
 	port: number;
 	token: string | null;
-	tls: { certFile: string; keyFile: string } | null;
+	tls: { certFile: string; keyFile: string; certHost: string } | null;
 }
 
 function stripBrackets(host: string): string {
@@ -110,7 +110,8 @@ Env:
 		const certFile = certs.find((f) => f.endsWith(".crt"));
 		const keyFile = certs.find((f) => f.endsWith(".key"));
 		if (certFile && keyFile) {
-			tls = { certFile: join(tlsDir, certFile), keyFile: join(tlsDir, keyFile) };
+			const certHost = certFile.replace(/\.crt$/, "");
+			tls = { certFile: join(tlsDir, certFile), keyFile: join(tlsDir, keyFile), certHost };
 		}
 	}
 
@@ -314,6 +315,18 @@ Bun.serve({
 			return json({ ok: true }, 200);
 		}
 
+		if (
+			tls &&
+			url.hostname !== tls.certHost &&
+			req.method === "GET" &&
+			!isApiPath(url.pathname) &&
+			!req.headers.get("authorization")
+		) {
+			const canonical = new URL(url.toString());
+			canonical.hostname = tls.certHost;
+			return Response.redirect(canonical.toString(), 308);
+		}
+
 		const authError = ensureApiAuth(req, url);
 		if (authError) return authError;
 
@@ -437,6 +450,15 @@ Bun.serve({
 			try {
 				const state: ApiSessionState = runtime.getSessionState(sessionId);
 				return json(state, 200);
+			} catch {
+				return errorResponse("Session not running", 404);
+			}
+		}
+
+		if (req.method === "GET" && action === "commands") {
+			try {
+				const commands = runtime.listSlashCommands(sessionId);
+				return json({ commands }, 200);
 			} catch {
 				return errorResponse("Session not running", 404);
 			}

@@ -87,6 +87,52 @@ Note: WebAuthn generally requires a hostname like `localhost` or a real domain; 
 
 ---
 
+## Production deploy (systemd user services)
+
+The pi runs pi-mobile under the user systemd manager with auto cert renewal.
+
+### One-time setup
+
+```bash
+# CRITICAL: enable linger so user services start at boot without an SSH session
+sudo loginctl enable-linger andres
+
+# Initial cert (idempotent)
+./scripts/renew-cert.sh
+
+# Enable services
+systemctl --user daemon-reload
+systemctl --user enable --now pi-mobile.service
+systemctl --user enable --now pi-mobile-cert.timer
+```
+
+Verify linger is on (must say `Linger=yes`):
+
+```bash
+loginctl show-user andres | grep Linger
+```
+
+### What runs
+
+- `pi-mobile.service` — bun server, restart-on-failure, logs to journal
+- `pi-mobile-cert.timer` — fires 5min after boot + weekly (1h jitter)
+- `pi-mobile-cert.service` — runs `scripts/renew-cert.sh`, restarts pi-mobile if cert fingerprint changed, cleans stale certs
+
+### Inspect
+
+```bash
+systemctl --user status pi-mobile.service
+systemctl --user list-timers pi-mobile-cert.timer
+journalctl --user -u pi-mobile.service -f
+journalctl --user -u pi-mobile-cert.service -n 50
+```
+
+### Canonical URL
+
+Always use the MagicDNS hostname, never the raw `100.x` IP. The server 308-redirects browser GETs hitting the IP to the hostname so old bookmarks self-heal. API calls (`/api/*`), non-GET, requests with `Authorization`, and `/health` are NOT redirected to preserve auth headers and monitoring.
+
+---
+
 ## Tests
 
 ### Unit / golden (Bun snapshots)
