@@ -1,11 +1,12 @@
 import {
-	AuthStorage,
 	createAgentSession,
-	ModelRegistry,
-	SessionManager,
-	type AgentSession,
-	type AgentSessionEvent,
-} from "@mariozechner/pi-coding-agent";
+	createAuthStorage,
+	createModelRegistry,
+	createSessionManager,
+	listAllSessions,
+	openSessionManager,
+} from "./sdk/index.ts";
+import type { AgentSession, AgentSessionEvent } from "./sdk/types.ts";
 import { existsSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -19,10 +20,17 @@ import type {
 	ApiModelInfo,
 	ApiSessionState,
 	ApiSessionSummary,
+	ApiSlashCommand,
 	ClientRole,
 	ApiSessionPatch,
 	SseEvent,
 } from "./types.ts";
+import {
+	dispatchBuiltinSlash,
+	isBuiltinSlash,
+	listBuiltinSlashCommands,
+	parseSlashCommand,
+} from "./slash-commands.ts";
 
 export interface SessionClient {
 	clientId: string;
@@ -165,8 +173,8 @@ function serializeSessionSummary(entry: {
 export class PiWebRuntime {
 	private runningById = new Map<string, RunningSession>();
 	private runningByPath = new Map<string, string>();
-	private authStorage = AuthStorage.create();
-	private modelRegistry = new ModelRegistry(this.authStorage);
+	private authStorage = createAuthStorage();
+	private modelRegistry = createModelRegistry(this.authStorage);
 	private repoStorePath = join(homedir(), ".pi", "agent", "pi-web", "repos.json");
 
 	private async loadReposFromDisk(): Promise<string[]> {
@@ -194,7 +202,7 @@ export class PiWebRuntime {
 			repos.add(repo);
 		}
 
-		const saved = await SessionManager.listAll().catch(() => []);
+		const saved = await listAllSessions().catch(() => []);
 		for (const entry of saved) {
 			if (typeof entry.cwd === "string" && entry.cwd.trim()) {
 				repos.add(entry.cwd.trim());
@@ -237,7 +245,7 @@ export class PiWebRuntime {
 	}
 
 	async listSessions(): Promise<ApiSessionSummary[]> {
-		const saved = await SessionManager.listAll().catch(() => []);
+		const saved = await listAllSessions().catch(() => []);
 		const byId = new Map<string, ApiSessionSummary>();
 
 		for (const entry of saved) {
@@ -311,6 +319,64 @@ export class PiWebRuntime {
 		return buildState(runtime.session, runtime.cwd);
 	}
 
+	listSlashCommands(sessionId: string): ApiSlashCommand[] {
+		const runtime = this.runningById.get(sessionId);
+		if (!runtime) {
+			throw new Error("session_not_running");
+		}
+		const out: ApiSlashCommand[] = [...listBuiltinSlashCommands()];
+		const session = runtime.session as unknown as {
+			extensionRunner?: { getRegisteredCommandsWithPaths?: () => Array<{ command: { name: string; description?: string }; extensionPath?: string }> };
+			promptTemplates?: ReadonlyArray<{ name: string; description?: string; source?: "user" | "project" | "path"; filePath?: string }>;
+			resourceLoader?: { getSkills?: () => { skills: ReadonlyArray<{ name: string; description?: string; source?: "user" | "project" | "path"; filePath?: string }> } };
+		};
+
+		try {
+			const entries = session.extensionRunner?.getRegisteredCommandsWithPaths?.() ?? [];
+			for (const { command, extensionPath } of entries) {
+				out.push({
+					name: command.name,
+					description: command.description ?? "",
+					source: "extension",
+					path: extensionPath,
+				});
+			}
+		} catch {
+			// best effort
+		}
+
+		try {
+			for (const t of session.promptTemplates ?? []) {
+				out.push({
+					name: t.name,
+					description: t.description ?? "",
+					source: "prompt",
+					location: t.source,
+					path: t.filePath,
+				});
+			}
+		} catch {
+			// best effort
+		}
+
+		try {
+			const skills = session.resourceLoader?.getSkills?.()?.skills ?? [];
+			for (const skill of skills) {
+				out.push({
+					name: `skill:${skill.name}`,
+					description: skill.description ?? "",
+					source: "skill",
+					location: skill.source,
+					path: skill.filePath,
+				});
+			}
+		} catch {
+			// best effort
+		}
+
+		return out;
+	}
+
 	getSessionRole(sessionId: string, clientId: string): { role: ClientRole; controllerClientId: string | null } {
 		const runtime = this.runningById.get(sessionId);
 		if (!runtime) {
@@ -355,7 +421,7 @@ export class PiWebRuntime {
 				throw new Error(`session file does not exist: ${path}`);
 			}
 
-			const sessionManager = SessionManager.open(path);
+			const sessionManager = openSessionManager(path);
 			const cwd = sessionManager.getCwd();
 			const { session } = await createAgentSession({
 				cwd,
@@ -369,7 +435,7 @@ export class PiWebRuntime {
 
 		const cwd = request.cwd ?? process.cwd();
 		await ensureDirectory(cwd);
-		const sessionManager = SessionManager.create(cwd);
+		const sessionManager = createSessionManager(cwd);
 		const { session } = await createAgentSession({
 			cwd,
 			sessionManager,
@@ -395,6 +461,32 @@ export class PiWebRuntime {
 			this.assertController(runtime, command.clientId);
 			const text = command.text.trim();
 			if (text.length === 0) return;
+
+			const parsed = parseSlashCommand(text);
+			if (parsed && isBuiltinSlash(parsed.name)) {
+				const outcome = await dispatchBuiltinSlash(parsed, {
+					session: runtime.session,
+					releaseSession: () => this.release(sessionId, { clientId: command.clientId }),
+				});
+				this.broadcast(sessionId, {
+					type: "slash_result",
+					command: parsed.name,
+					ok: outcome.ok,
+					title: outcome.title,
+					message: outcome.message,
+					actions: outcome.actions,
+				});
+				this.broadcast(sessionId, { type: "state_patch", patch: buildPatch(runtime.session) });
+
+				const wantsRelease = outcome.actions?.some((a) => a.kind === "release");
+				if (wantsRelease) {
+					await this.release(sessionId, { clientId: command.clientId });
+					return;
+				}
+
+				if (!outcome.passthrough) return;
+			}
+
 			await runtime.session.prompt(text, runtime.session.isStreaming ? { streamingBehavior: command.deliverAs ?? "followUp" } : undefined);
 			return;
 		}
@@ -532,7 +624,7 @@ export class PiWebRuntime {
 			runtime.modifiedAtMs = Date.now();
 			this.broadcast(sessionId, { type: "agent_event", event });
 
-			if (event.type === "agent_end" || event.type === "auto_compaction_end") {
+			if (event.type === "agent_end" || event.type === "compaction_end") {
 				this.broadcast(sessionId, { type: "state_patch", patch: buildPatch(session) });
 			}
 		});
