@@ -186,39 +186,58 @@ function updateWorkingIndicator() {
 	}
 }
 
-function updateControls() {
-	updateRolePill();
-
+function getControlsState() {
 	const hasSession = Boolean(sessionCtrl.getActiveSessionId());
 	const isController = hasSession && sessionCtrl.isController();
-	const streaming = Boolean(sessionCtrl.getActiveState() && sessionCtrl.getActiveState().isStreaming);
-	const phone = isPhoneLike();
-	const canChangeSettings = hasSession && isController && !streaming;
+	const state = sessionCtrl.getActiveState();
+	const streaming = Boolean(state && state.isStreaming);
+	return {
+		hasSession,
+		isController,
+		streaming,
+		phone: isPhoneLike(),
+		canChangeSettings: hasSession && isController && !streaming,
+	};
+}
 
-	btnAbort.disabled = !hasSession;
-	btnTakeover.disabled = !hasSession || isController || streaming;
-	btnRelease.disabled = !hasSession || !isController;
-	input.disabled = !hasSession || !isController;
-	if (btnModel) btnModel.disabled = !canChangeSettings;
-	if (btnThinking) btnThinking.disabled = !canChangeSettings;
+function setIfPresent(el, prop, value) {
+	if (el) el[prop] = value;
+}
 
-	if (kbEsc) kbEsc.disabled = !hasSession;
-	if (kbTakeover) kbTakeover.disabled = !hasSession || isController || streaming;
-	if (kbRelease) kbRelease.disabled = !hasSession || !isController;
-	if (kbEnter) kbEnter.disabled = !hasSession || !isController;
+function applyButtonState(s) {
+	btnAbort.disabled = !s.hasSession;
+	btnTakeover.disabled = !s.hasSession || s.isController || s.streaming;
+	btnRelease.disabled = !s.hasSession || !s.isController;
+	input.disabled = !s.hasSession || !s.isController;
+	setIfPresent(btnModel, "disabled", !s.canChangeSettings);
+	setIfPresent(btnThinking, "disabled", !s.canChangeSettings);
+}
 
-	if (!hasSession) {
-		input.placeholder = "";
-	} else if (isController) {
-		input.placeholder = phone
-			? "Type a prompt (Enter key to send, Return key for newline)"
-			: streaming
-				? "Streaming… (Esc to abort, Enter to queue follow-up)"
-				: "Type a prompt (Enter to send, Shift+Enter for newline)";
-	} else {
-		input.placeholder = streaming ? "Viewer mode — Esc to abort" : "Viewer mode — Take over to type";
-	}
+function applyKeybarState(s) {
+	setIfPresent(kbEsc, "disabled", !s.hasSession);
+	setIfPresent(kbTakeover, "disabled", !s.hasSession || s.isController || s.streaming);
+	setIfPresent(kbRelease, "disabled", !s.hasSession || !s.isController);
+	setIfPresent(kbEnter, "disabled", !s.hasSession || !s.isController);
+}
 
+function controllerPlaceholder(phone, streaming) {
+	if (phone) return "Type a prompt (Enter key to send, Return key for newline)";
+	if (streaming) return "Streaming… (Esc to abort, Enter to queue follow-up)";
+	return "Type a prompt (Enter to send, Shift+Enter for newline)";
+}
+
+function resolvePlaceholder(s) {
+	if (!s.hasSession) return "";
+	if (s.isController) return controllerPlaceholder(s.phone, s.streaming);
+	return s.streaming ? "Viewer mode — Esc to abort" : "Viewer mode — Take over to type";
+}
+
+function updateControls() {
+	updateRolePill();
+	const s = getControlsState();
+	applyButtonState(s);
+	applyKeybarState(s);
+	input.placeholder = resolvePlaceholder(s);
 	updateTopSelectors();
 	updateWorkingIndicator();
 }

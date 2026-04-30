@@ -98,40 +98,57 @@ export function createChatView({ msgsEl, isPhoneLikeFn }) {
 
 	const tools = createToolBoxManager({ msgsEl, scrollToBottom });
 
+	function renderUserHistoryMessage(m) {
+		const text = extractTextContent(m.content);
+		if (text) appendUserMessage(text);
+	}
+
+	function applyParsedThinking(block, thinking) {
+		if (!thinking) return;
+		block.thinking.style.display = "";
+		block.thinking.classList.add("shown");
+		block.thinking.textContent = thinking;
+		block.rawThinking = thinking;
+	}
+
+	function applyParsedText(block, text) {
+		if (!text) return;
+		block.rawText = text;
+		renderMarkdown(block.text, text);
+	}
+
+	function renderAssistantHistoryMessage(m) {
+		const block = appendAssistantBlock();
+		const parsed = parseAssistantContent(m.content);
+		applyParsedThinking(block, parsed.thinking);
+		applyParsedText(block, parsed.text);
+		for (const call of parsed.toolCalls) {
+			tools.setCall(call.id, call.name, call.arguments);
+		}
+		currentAssistant = null;
+	}
+
+	function renderToolResultHistoryMessage(m) {
+		const toolCallId = typeof m.toolCallId === "string" ? m.toolCallId : safeRandomUUID();
+		const toolName = typeof m.toolName === "string" ? m.toolName : "tool";
+		const status = m.isError ? "error" : "success";
+		const contentText = extractTextContent(m.content);
+		if (!tools.has(toolCallId)) tools.ensure(toolCallId, toolName, status);
+		tools.setStatus(toolCallId, status);
+		tools.setText(toolCallId, toolName, contentText || safeStringify(m.content));
+	}
+
+	const historyRenderers = {
+		user: renderUserHistoryMessage,
+		assistant: renderAssistantHistoryMessage,
+		toolResult: renderToolResultHistoryMessage,
+	};
+
 	function renderHistory(messages) {
 		for (const m of messages) {
 			if (!m || typeof m !== "object") continue;
-			if (m.role === "user") {
-				const text = extractTextContent(m.content);
-				if (text) appendUserMessage(text);
-			} else if (m.role === "assistant") {
-				const block = appendAssistantBlock();
-				const parsed = parseAssistantContent(m.content);
-				if (parsed.thinking) {
-					block.thinking.style.display = "";
-					block.thinking.classList.add("shown");
-					block.thinking.textContent = parsed.thinking;
-					block.rawThinking = parsed.thinking;
-				}
-				if (parsed.text) {
-					block.rawText = parsed.text;
-					renderMarkdown(block.text, parsed.text);
-				}
-				for (const call of parsed.toolCalls) {
-					tools.setCall(call.id, call.name, call.arguments);
-				}
-				currentAssistant = null;
-			} else if (m.role === "toolResult") {
-				const toolCallId = typeof m.toolCallId === "string" ? m.toolCallId : safeRandomUUID();
-				const toolName = typeof m.toolName === "string" ? m.toolName : "tool";
-				const isError = Boolean(m.isError);
-				const contentText = extractTextContent(m.content);
-				if (!tools.has(toolCallId)) {
-					tools.ensure(toolCallId, toolName, isError ? "error" : "success");
-				}
-				tools.setStatus(toolCallId, isError ? "error" : "success");
-				tools.setText(toolCallId, toolName, contentText || safeStringify(m.content));
-			}
+			const render = historyRenderers[m.role];
+			if (render) render(m);
 		}
 	}
 

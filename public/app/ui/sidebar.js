@@ -122,44 +122,56 @@ export function createSidebar({
 		});
 	}
 
+	function sessionLabel(s) {
+		const raw =
+			(typeof s.name === "string" && s.name.trim()) ||
+			(typeof s.firstMessage === "string" && s.firstMessage.trim()) ||
+			s.id.slice(0, 8);
+		return String(raw).replace(/\s+/g, " ").trim();
+	}
+
+	function buildSessionMeta(s) {
+		const rel = formatRelativeTime(s.modified);
+		const running = s.isRunning ? ` · <span class="si-run">running</span>` : "";
+		const meta = document.createElement("div");
+		meta.className = "si-meta";
+		meta.innerHTML = `${rel} · ${escapeHtml(s.cwd)}${running}`;
+		return meta;
+	}
+
+	function onSessionRowClick(s, view) {
+		highlightSessionRow(s.id);
+		if (view !== "repoSessions") {
+			void onSelectSession(s);
+			return;
+		}
+		void (async () => {
+			await onSelectSession(s);
+			setMode("active");
+		})();
+	}
+
+	function buildSessionRow(s, view) {
+		const row = document.createElement("div");
+		row.className = `si${s.id === getActiveSessionId() ? " active" : ""}`;
+		row.dataset.sessionId = s.id;
+
+		const label = sessionLabel(s);
+		const name = document.createElement("div");
+		name.className = "si-name";
+		name.textContent = label;
+		name.title = label;
+
+		row.appendChild(name);
+		row.appendChild(buildSessionMeta(s));
+		row.addEventListener("click", () => onSessionRowClick(s, view));
+		return row;
+	}
+
 	function renderSessions(sessions, view = "active") {
 		sessionsList.innerHTML = "";
 		for (const s of sessions) {
-			const row = document.createElement("div");
-			row.className = `si${s.id === getActiveSessionId() ? " active" : ""}`;
-			row.dataset.sessionId = s.id;
-
-			const name = document.createElement("div");
-			name.className = "si-name";
-			const labelRaw =
-				(typeof s.name === "string" && s.name.trim()) ||
-				(typeof s.firstMessage === "string" && s.firstMessage.trim()) ||
-				s.id.slice(0, 8);
-			const label = String(labelRaw).replace(/\s+/g, " ").trim();
-			name.textContent = label;
-			name.title = label;
-
-			const meta = document.createElement("div");
-			meta.className = "si-meta";
-			const rel = formatRelativeTime(s.modified);
-			meta.innerHTML = `${rel} · ${escapeHtml(s.cwd)}${s.isRunning ? ` · <span class="si-run">running</span>` : ""}`;
-
-			row.appendChild(name);
-			row.appendChild(meta);
-
-			row.addEventListener("click", () => {
-				highlightSessionRow(s.id);
-				if (view === "repoSessions") {
-					void (async () => {
-						await onSelectSession(s);
-						setMode("active");
-					})();
-				} else {
-					void onSelectSession(s);
-				}
-			});
-
-			sessionsList.appendChild(row);
+			sessionsList.appendChild(buildSessionRow(s, view));
 		}
 	}
 

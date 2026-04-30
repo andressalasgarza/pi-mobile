@@ -7,33 +7,54 @@ export function toolPreviewLines(toolName) {
 	return 20;
 }
 
+function strArg(args, key) {
+	return typeof args[key] === "string" ? args[key] : null;
+}
+
+function pathArg(args, fallback = ".") {
+	return strArg(args, "path") ?? fallback;
+}
+
+function formatBash(args) {
+	const cmd = strArg(args, "command") ?? safeStringify(args);
+	return `$ ${cmd}`;
+}
+
+function formatGrep(args) {
+	const pattern = strArg(args, "pattern");
+	const p = pathArg(args);
+	return pattern ? `grep /${pattern}/ in ${p}` : "grep";
+}
+
+function formatFind(args) {
+	const pattern = strArg(args, "pattern");
+	const p = pathArg(args);
+	return pattern ? `find ${pattern} in ${p}` : "find";
+}
+
+function formatLs(args) {
+	return `ls ${pathArg(args)}`;
+}
+
+function formatFileTool(toolName, args) {
+	const p = strArg(args, "path") ?? strArg(args, "file_path");
+	return p ? `${toolName} ${p}` : toolName;
+}
+
+const TOOL_FORMATTERS = {
+	bash: formatBash,
+	grep: formatGrep,
+	find: formatFind,
+	ls: formatLs,
+	read: (args) => formatFileTool("read", args),
+	write: (args) => formatFileTool("write", args),
+	edit: (args) => formatFileTool("edit", args),
+};
+
 export function toolCallToText(toolName, args) {
 	if (!args || typeof args !== "object") return safeStringify(args);
-	if (toolName === "bash") {
-		const cmd = typeof args.command === "string" ? args.command : safeStringify(args);
-		return `$ ${cmd}`;
-	}
-	if (toolName === "grep") {
-		const pattern = typeof args.pattern === "string" ? args.pattern : null;
-		const p = typeof args.path === "string" ? args.path : ".";
-		if (pattern) return `grep /${pattern}/ in ${p}`;
-		return "grep";
-	}
-	if (toolName === "find") {
-		const pattern = typeof args.pattern === "string" ? args.pattern : null;
-		const p = typeof args.path === "string" ? args.path : ".";
-		if (pattern) return `find ${pattern} in ${p}`;
-		return "find";
-	}
-	if (toolName === "ls") {
-		const p = typeof args.path === "string" ? args.path : ".";
-		return `ls ${p}`;
-	}
-	if (toolName === "read" || toolName === "write" || toolName === "edit") {
-		const p = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : null;
-		if (p) return `${toolName} ${p}`;
-	}
-	return toolName;
+	const formatter = TOOL_FORMATTERS[toolName];
+	return formatter ? formatter(args) : toolName;
 }
 
 export function toolResultToText(result) {

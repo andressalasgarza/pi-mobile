@@ -47,140 +47,112 @@ export function createSessionController({
 		};
 	}
 
-	function handleSse(event) {
-		if (!event || typeof event.type !== "string") return;
+	function onSseInit(event) {
+		onCloseMenu();
+		activeState = event.state;
+		controllerClientId = event.controllerClientId || null;
+		role = event.role;
+		lastCliCommand = computeCliCommand(activeState) || lastCliCommand;
 
-		if (event.type === "init") {
-			onCloseMenu();
-			activeState = event.state;
-			controllerClientId = event.controllerClientId || null;
-			role = event.role;
-			lastCliCommand = computeCliCommand(activeState) || lastCliCommand;
+		chatView.clear();
+		chatView.renderHistory(activeState.messages || []);
+		onStateChange();
+		chatView.scrollToBottom();
+	}
 
-			chatView.clear();
-			chatView.renderHistory(activeState.messages || []);
+	function onSseStatePatch(event) {
+		if (!activeState) return;
+		if (event.patch && typeof event.patch === "object") {
+			Object.assign(activeState, event.patch);
 			onStateChange();
-			chatView.scrollToBottom();
-			return;
-		}
-
-		if (event.type === "state_patch") {
-			if (!activeState) return;
-			if (event.patch && typeof event.patch === "object") {
-				Object.assign(activeState, event.patch);
-				onStateChange();
-			}
-			return;
-		}
-
-		if (event.type === "controller_changed") {
-			controllerClientId = event.controllerClientId || null;
-			role = controllerClientId === clientId ? "controller" : "viewer";
-			onStateChange();
-			return;
-		}
-
-		if (event.type === "released") {
-			onCloseMenu();
-			const cmd = lastCliCommand;
-			closeEvents();
-			activeSessionId = null;
-			activeState = null;
-			controllerClientId = null;
-			role = "viewer";
-			pendingPrompt = false;
-
-			chatView.renderReleased({ cliCommand: cmd });
-			onStateChange();
-			onSidebarRefresh();
-			return;
-		}
-
-		if (event.type === "agent_event") {
-			handleAgentEvent(event.event);
-			return;
-		}
-
-		if (event.type === "slash_result") {
-			const kind = event.ok ? "info" : "error";
-			const lines = [];
-			if (event.title) lines.push(event.title);
-			if (event.message) lines.push(event.message);
-			if (lines.length === 0) lines.push(event.ok ? `/${event.command} ok` : `/${event.command} failed`);
-			chatView.appendNotice(lines.join("\n"), kind);
-
-			if (Array.isArray(event.actions) && typeof onSlashAction === "function") {
-				for (const action of event.actions) {
-					try {
-						onSlashAction(action);
-					} catch (e) {
-						console.error("slash action failed", e);
-					}
-				}
-			}
-			return;
 		}
 	}
 
-	function handleAgentEvent(event) {
-		if (!event || typeof event.type !== "string") return;
+	function onSseControllerChanged(event) {
+		controllerClientId = event.controllerClientId || null;
+		role = controllerClientId === clientId ? "controller" : "viewer";
+		onStateChange();
+	}
 
-		if (event.type === "turn_start") {
-			pendingPrompt = false;
-			chatView.handleAgentEvent(event);
-			return;
+	function onSseReleased() {
+		onCloseMenu();
+		const cmd = lastCliCommand;
+		closeEvents();
+		activeSessionId = null;
+		activeState = null;
+		controllerClientId = null;
+		role = "viewer";
+		pendingPrompt = false;
+
+		chatView.renderReleased({ cliCommand: cmd });
+		onStateChange();
+		onSidebarRefresh();
+	}
+
+	function onSseAgentEvent(event) {
+		handleAgentEvent(event.event);
+	}
+
+	function runSlashActions(actions) {
+		if (!Array.isArray(actions) || typeof onSlashAction !== "function") return;
+		for (const action of actions) {
+			try {
+				onSlashAction(action);
+			} catch (e) {
+				console.error("slash action failed", e);
+			}
 		}
+	}
 
-		if (event.type === "agent_start") {
+	function onSseSlashResult(event) {
+		const kind = event.ok ? "info" : "error";
+		const lines = [];
+		if (event.title) lines.push(event.title);
+		if (event.message) lines.push(event.message);
+		if (lines.length === 0) lines.push(event.ok ? `/${event.command} ok` : `/${event.command} failed`);
+		chatView.appendNotice(lines.join("\n"), kind);
+		runSlashActions(event.actions);
+	}
+
+	const sseDispatch = {
+		init: onSseInit,
+		state_patch: onSseStatePatch,
+		controller_changed: onSseControllerChanged,
+		released: onSseReleased,
+		agent_event: onSseAgentEvent,
+		slash_result: onSseSlashResult,
+	};
+
+	function handleSse(event) {
+		if (!event || typeof event.type !== "string") return;
+		const handler = sseDispatch[event.type];
+		if (handler) handler(event);
+	}
+
+	const AGENT_EVENT_SIDE_EFFECTS = {
+		turn_start: () => {
+			pendingPrompt = false;
+		},
+		agent_start: () => {
 			pendingPrompt = false;
 			if (activeState) activeState.isStreaming = true;
 			onStateChange();
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "agent_end") {
+		},
+		agent_end: () => {
 			if (activeState) activeState.isStreaming = false;
 			pendingPrompt = false;
 			onStateChange();
-			chatView.handleAgentEvent(event);
-			return;
-		}
+		},
+		message_start: (event) => {
+			if (event.message && event.message.role === "assistant") pendingPrompt = false;
+		},
+	};
 
-		if (event.type === "message_start") {
-			if (event.message && event.message.role === "assistant") {
-				pendingPrompt = false;
-				chatView.handleAgentEvent(event);
-				return;
-			}
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "message_update") {
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "message_end") {
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "tool_execution_start") {
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "tool_execution_update") {
-			chatView.handleAgentEvent(event);
-			return;
-		}
-
-		if (event.type === "tool_execution_end") {
-			chatView.handleAgentEvent(event);
-			return;
-		}
+	function handleAgentEvent(event) {
+		if (!event || typeof event.type !== "string") return;
+		const sideEffect = AGENT_EVENT_SIDE_EFFECTS[event.type];
+		if (sideEffect) sideEffect(event);
+		chatView.handleAgentEvent(event);
 	}
 
 	async function runReplay(name) {
