@@ -163,118 +163,138 @@ export function createChatView({ msgsEl, isPhoneLikeFn }) {
 		scrollToBottom();
 	}
 
+	function onTurnStart() {
+		ensureAssistantBlock();
+	}
+
+	function onAgentEnd() {
+		currentAssistant = null;
+	}
+
+	function onMessageStart(event) {
+		const msg = event.message;
+		if (!msg) return;
+		if (msg.role === "user") {
+			maybeAppendUserMessage(msg);
+			return;
+		}
+		if (msg.role === "assistant") ensureAssistantBlock();
+	}
+
+	function applyThinkingDelta(block, delta) {
+		block.rawThinking += delta;
+		block.thinking.style.display = "";
+		block.thinking.classList.add("shown");
+		block.thinking.textContent = block.rawThinking;
+	}
+
+	function applyTextDelta(block, delta) {
+		block.rawText += delta;
+		block.text.textContent = block.rawText;
+	}
+
+	function onMessageUpdate(event) {
+		const update = event.assistantMessageEvent;
+		if (!update || typeof update.type !== "string") return;
+		if (typeof update.delta !== "string") return;
+
+		const block = ensureAssistantBlock();
+		const isThinking = update.type === "thinking_delta" || update.type === "reasoning_delta";
+		const isText = update.type === "text_delta";
+
+		if (isThinking) applyThinkingDelta(block, update.delta);
+		else if (isText) applyTextDelta(block, update.delta);
+		else return;
+
+		scrollToBottom();
+	}
+
+	function resolveStopMessage(msg) {
+		if (msg.stopReason === "aborted") return "Operation aborted";
+		const trimmed = typeof msg.errorMessage === "string" ? msg.errorMessage.trim() : "";
+		return trimmed ? `Error: ${trimmed}` : "Error";
+	}
+
+	function renderAssistantStop(msg, block) {
+		const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : "";
+		if (stopReason !== "aborted" && stopReason !== "error") return;
+
+		const content = Array.isArray(msg.content) ? msg.content : [];
+		const hasToolCalls = content.some((c) => c && typeof c === "object" && c.type === "toolCall");
+		const display = resolveStopMessage(msg);
+
+		if (hasToolCalls) {
+			tools.markPendingToolsAborted(display);
+			return;
+		}
+		if (block) {
+			const err = document.createElement("div");
+			err.className = "notice-text error";
+			err.textContent = display;
+			block.block.appendChild(err);
+			return;
+		}
+		appendNotice(display, "error");
+	}
+
+	function onMessageEnd(event) {
+		const msg = event.message;
+		if (!msg) return;
+		if (msg.role === "user") {
+			maybeAppendUserMessage(msg);
+			return;
+		}
+		if (msg.role !== "assistant") return;
+
+		const block = currentAssistant;
+		if (block) renderMarkdown(block.text, block.rawText);
+		renderAssistantStop(msg, block);
+		currentAssistant = null;
+	}
+
+	function onToolExecutionStart(event) {
+		if (tools.has(event.toolCallId)) {
+			tools.setStatus(event.toolCallId, "pending");
+		} else {
+			tools.ensure(event.toolCallId, event.toolName, "pending");
+		}
+		tools.setCall(event.toolCallId, event.toolName, event.args);
+		tools.setText(event.toolCallId, event.toolName, "");
+	}
+
+	function onToolExecutionUpdate(event) {
+		if (!tools.has(event.toolCallId)) return;
+		const stick = isPhoneLikeFn() && isNearBottom(msgsEl);
+		tools.setText(event.toolCallId, event.toolName, toolResultToText(event.partialResult));
+		if (stick) scrollToBottom();
+	}
+
+	function onToolExecutionEnd(event) {
+		const stick = isPhoneLikeFn() && isNearBottom(msgsEl);
+		const status = event.isError ? "error" : "success";
+		if (!tools.has(event.toolCallId)) {
+			tools.ensure(event.toolCallId, event.toolName, status);
+		}
+		tools.setStatus(event.toolCallId, status);
+		tools.setText(event.toolCallId, event.toolName, toolResultToText(event.result));
+		if (stick) scrollToBottom();
+	}
+
+	const eventDispatch = {
+		turn_start: onTurnStart,
+		agent_end: onAgentEnd,
+		message_start: onMessageStart,
+		message_update: onMessageUpdate,
+		message_end: onMessageEnd,
+		tool_execution_start: onToolExecutionStart,
+		tool_execution_update: onToolExecutionUpdate,
+		tool_execution_end: onToolExecutionEnd,
+	};
+
 	function handleAgentEvent(event) {
 		if (!event || typeof event.type !== "string") return;
-
-		if (event.type === "turn_start") {
-			ensureAssistantBlock();
-			return;
-		}
-
-		if (event.type === "agent_end") {
-			currentAssistant = null;
-			return;
-		}
-
-		if (event.type === "message_start") {
-			if (event.message && event.message.role === "user") {
-				maybeAppendUserMessage(event.message);
-				return;
-			}
-			if (event.message && event.message.role === "assistant") {
-				ensureAssistantBlock();
-			}
-			return;
-		}
-
-		if (event.type === "message_update") {
-			const update = event.assistantMessageEvent;
-			if (!update || typeof update.type !== "string") return;
-
-			const block = ensureAssistantBlock();
-			if ((update.type === "thinking_delta" || update.type === "reasoning_delta") && typeof update.delta === "string") {
-				block.rawThinking += update.delta;
-				block.thinking.style.display = "";
-				block.thinking.classList.add("shown");
-				block.thinking.textContent = block.rawThinking;
-			} else if (update.type === "text_delta" && typeof update.delta === "string") {
-				block.rawText += update.delta;
-				block.text.textContent = block.rawText;
-			} else {
-				return;
-			}
-			scrollToBottom();
-			return;
-		}
-
-		if (event.type === "message_end") {
-			const msg = event.message;
-			if (!msg) return;
-			if (msg.role === "user") maybeAppendUserMessage(msg);
-			if (msg.role === "assistant") {
-				const block = currentAssistant;
-				if (block) {
-					renderMarkdown(block.text, block.rawText);
-				}
-
-				const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : "";
-				if (stopReason === "aborted" || stopReason === "error") {
-					const content = Array.isArray(msg.content) ? msg.content : [];
-					const hasToolCalls = content.some((c) => c && typeof c === "object" && c.type === "toolCall");
-
-					const abortMessage = "Operation aborted";
-					const errMessage =
-						stopReason === "aborted"
-							? abortMessage
-							: typeof msg.errorMessage === "string" && msg.errorMessage.trim()
-								? `Error: ${msg.errorMessage.trim()}`
-								: "Error";
-
-					if (hasToolCalls) {
-						tools.markPendingToolsAborted(stopReason === "aborted" ? abortMessage : errMessage);
-					} else if (block) {
-						const err = document.createElement("div");
-						err.className = "notice-text error";
-						err.textContent = stopReason === "aborted" ? abortMessage : errMessage;
-						block.block.appendChild(err);
-					} else {
-						appendNotice(stopReason === "aborted" ? abortMessage : errMessage, "error");
-					}
-				}
-				currentAssistant = null;
-			}
-			return;
-		}
-
-		if (event.type === "tool_execution_start") {
-			if (tools.has(event.toolCallId)) {
-				tools.setStatus(event.toolCallId, "pending");
-			} else {
-				tools.ensure(event.toolCallId, event.toolName, "pending");
-			}
-			tools.setCall(event.toolCallId, event.toolName, event.args);
-			tools.setText(event.toolCallId, event.toolName, "");
-			return;
-		}
-
-		if (event.type === "tool_execution_update") {
-			if (!tools.has(event.toolCallId)) return;
-			const stick = isPhoneLikeFn() && isNearBottom(msgsEl);
-			tools.setText(event.toolCallId, event.toolName, toolResultToText(event.partialResult));
-			if (stick) scrollToBottom();
-			return;
-		}
-
-		if (event.type === "tool_execution_end") {
-			const stick = isPhoneLikeFn() && isNearBottom(msgsEl);
-			if (!tools.has(event.toolCallId)) {
-				tools.ensure(event.toolCallId, event.toolName, event.isError ? "error" : "success");
-			}
-			tools.setStatus(event.toolCallId, event.isError ? "error" : "success");
-			tools.setText(event.toolCallId, event.toolName, toolResultToText(event.result));
-			if (stick) scrollToBottom();
-			return;
-		}
+		const handler = eventDispatch[event.type];
+		if (handler) handler(event);
 	}
 
 	return {

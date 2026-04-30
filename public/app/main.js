@@ -5,6 +5,7 @@ import { getOrCreateClientId, getToken } from "./core/storage.js";
 import { createSessionController } from "./session/controller.js";
 import { createMenu } from "./ui/menu.js";
 import { createSidebar } from "./ui/sidebar.js";
+import { createSlashPicker } from "./ui/slash_picker.js";
 
 const sessionsList = document.getElementById("sessions-list");
 const msgs = document.getElementById("msgs");
@@ -70,37 +71,52 @@ function formatCost(cost) {
 	return `$${num.toFixed(3)}`;
 }
 
+function safeNumber(obj, key) {
+	if (!obj || typeof obj !== "object") return 0;
+	const v = obj[key];
+	return typeof v === "number" ? v : 0;
+}
+
+function safeObject(obj) {
+	return obj && typeof obj === "object" ? obj : null;
+}
+
+const TOKEN_FIELDS = [
+	["↑", "input"],
+	["↓", "output"],
+	["R", "cacheRead"],
+	["W", "cacheWrite"],
+];
+
+function tokenParts(tokens) {
+	return TOKEN_FIELDS
+		.map(([label, key]) => [label, safeNumber(tokens, key)])
+		.filter(([, value]) => value > 0)
+		.map(([label, value]) => `${label}${formatTokens(value)}`);
+}
+
+function contextUsagePart(usage) {
+	const cw = safeNumber(usage, "contextWindow");
+	if (cw <= 0) return null;
+	const percent = typeof usage.percent === "number" ? usage.percent : null;
+	return percent === null ? `?/${formatTokens(cw)}` : `${Math.round(percent)}%/${formatTokens(cw)}`;
+}
+
 function buildSessionMetrics(state) {
-	if (!state || typeof state !== "object") return "";
+	const safe = safeObject(state);
+	if (!safe) return "";
 
-	const parts = [];
-	const stats = state.stats && typeof state.stats === "object" ? state.stats : null;
-	const tokens = stats && stats.tokens && typeof stats.tokens === "object" ? stats.tokens : null;
+	const stats = safeObject(safe.stats);
+	const tokens = stats ? safeObject(stats.tokens) : null;
+	const usage = safeObject(safe.contextUsage);
 
-	const inputTokens = tokens && typeof tokens.input === "number" ? tokens.input : 0;
-	const outputTokens = tokens && typeof tokens.output === "number" ? tokens.output : 0;
-	const cacheRead = tokens && typeof tokens.cacheRead === "number" ? tokens.cacheRead : 0;
-	const cacheWrite = tokens && typeof tokens.cacheWrite === "number" ? tokens.cacheWrite : 0;
-	const cost = stats && typeof stats.cost === "number" ? stats.cost : 0;
+	const parts = tokenParts(tokens);
 
-	if (inputTokens) parts.push(`↑${formatTokens(inputTokens)}`);
-	if (outputTokens) parts.push(`↓${formatTokens(outputTokens)}`);
-	if (cacheRead) parts.push(`R${formatTokens(cacheRead)}`);
-	if (cacheWrite) parts.push(`W${formatTokens(cacheWrite)}`);
-
-	const costStr = formatCost(cost);
+	const costStr = formatCost(safeNumber(stats, "cost"));
 	if (costStr) parts.push(costStr);
 
-	const usage = state.contextUsage && typeof state.contextUsage === "object" ? state.contextUsage : null;
-	const cw = usage && typeof usage.contextWindow === "number" ? usage.contextWindow : 0;
-	if (cw > 0) {
-		const percent = typeof usage.percent === "number" ? usage.percent : null;
-		if (percent === null) {
-			parts.push(`?/${formatTokens(cw)}`);
-		} else {
-			parts.push(`${Math.round(percent)}%/${formatTokens(cw)}`);
-		}
-	}
+	const usagePart = usage ? contextUsagePart(usage) : null;
+	if (usagePart) parts.push(usagePart);
 
 	return parts.join(" ");
 }
@@ -245,6 +261,27 @@ const sessionCtrl = createSessionController({
 	onCloseMenu: () => menuCtrl?.close(),
 	onSidebarClose: () => sidebarCtrl?.setOpen(false),
 	onSidebarRefresh: () => sidebarCtrl?.refresh(),
+	onSlashAction: (action) => {
+		if (!action || typeof action !== "object") return;
+		if (action.kind === "copy_text" && typeof action.text === "string") {
+			if (navigator.clipboard?.writeText) {
+				void navigator.clipboard.writeText(action.text).catch(() => {});
+			}
+			return;
+		}
+		if (action.kind === "open_model_menu") {
+			void menuCtrl?.openModelMenu();
+			return;
+		}
+		if (action.kind === "open_thinking_menu") {
+			menuCtrl?.openThinkingMenu();
+			return;
+		}
+		if (action.kind === "open_url" && typeof action.url === "string") {
+			window.open(action.url, "_blank", "noopener");
+			return;
+		}
+	},
 });
 
 sidebarCtrl = createSidebar({
@@ -276,6 +313,12 @@ menuCtrl = createMenu({
 	onNotice: sessionCtrl.appendNotice,
 	getActiveSessionId: () => sessionCtrl.getActiveSessionId(),
 	getActiveState: () => sessionCtrl.getActiveState(),
+});
+
+const slashPicker = createSlashPicker({
+	inputEl: input,
+	api,
+	getActiveSessionId: () => sessionCtrl.getActiveSessionId(),
 });
 
 btnAbort.addEventListener("click", () => void sessionCtrl.abortRun());
