@@ -16,8 +16,8 @@
 	},
 	"dependencies": {
 		"@earendil-works/pi-coding-agent": "1.2.0",
-		"@simplewebauthn/browser": "13.2.2",
-		"@simplewebauthn/server": "13.2.3",
+		"@simplewebauthn/browser": "13.3.0",
+		"@simplewebauthn/server": "13.3.3",
 		"@xterm/addon-fit": "0.11.0",
 		"@xterm/addon-serialize": "0.14.0",
 		"@xterm/headless": "6.0.0",
@@ -25,7 +25,15 @@
 	},
 	"devDependencies": {
 		"@earendil-works/pi-ai": "1.2.0",
-		"@playwright/test": "1.51.0",
+		"@playwright/test": "1.55.1",
 		"@types/bun": "1.4.3"
+	},
+	"overrides": {
+		"@protobufjs/utf8": "1.1.2",
+		"glob": "14.0.4",
+		"minimatch": "11.0.7",
+		"protobufjs": "7.6.6",
+		"undici": "8.12.4",
+		"ws": "8.22.2"
 	}
 }
