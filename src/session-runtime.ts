@@ -256,6 +256,31 @@ function fileFingerprint(path: string): { size: number; mtimeMs: number } | null
 	}
 }
 const IDLE_SWEEP_INTERVAL_MS = 60_000;
+const SESSION_SHUTDOWN_TIMEOUT_MS = 5_000;
+
+const emitSessionShutdown = async (session: AgentSession): Promise<void> => {
+	const runner = session.extensionRunner;
+	if (!runner.hasHandlers("session_shutdown")) return;
+	let bound: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<void>((resolve) => {
+		bound = setTimeout(resolve, SESSION_SHUTDOWN_TIMEOUT_MS);
+	});
+	await Promise.race([runner.emit({ type: "session_shutdown", reason: "quit" }), timeout]).finally(() => clearTimeout(bound));
+};
+
+const shutdownThenDispose = async (session: AgentSession): Promise<void> => {
+	try {
+		await emitSessionShutdown(session);
+	} catch (error: unknown) {
+		console.error(`[pi-web] session_shutdown failed for ${session.sessionId}: ${errorMessage(error)}`);
+	} finally {
+		try {
+			session.dispose();
+		} catch {
+			// best effort
+		}
+	}
+};
 
 type SessionThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
 
@@ -1835,11 +1860,7 @@ export class PiWebRuntime implements MailHost {
 		for (const client of runtime.clients.values()) {
 			client.close();
 		}
-		try {
-			runtime.session.dispose();
-		} catch {
-			// best effort
-		}
+		void shutdownThenDispose(runtime.session);
 		try {
 			runtime.unsubscribe?.();
 		} catch {
