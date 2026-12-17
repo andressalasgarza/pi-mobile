@@ -1,5 +1,8 @@
 import {
 	createAgentSession,
+	createCodemodeExtension,
+	createMcpExtension,
+	createToolSearchExtension,
 	DefaultResourceLoader,
 	getAgentDir,
 	ModelRuntime,
@@ -257,6 +260,13 @@ function fileFingerprint(path: string): { size: number; mtimeMs: number } | null
 }
 const IDLE_SWEEP_INTERVAL_MS = 60_000;
 const SESSION_SHUTDOWN_TIMEOUT_MS = 5_000;
+
+/** The CLI's built-in MCP support, which SDK sessions don't load by themselves: mcp.json servers, tool_search for deferred tools, codemode for codemode tools. */
+const MCP_EXTENSIONS: InlineExtension[] = [
+	{ name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+	{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
+	{ name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
+];
 
 const emitSessionShutdown = async (session: AgentSession): Promise<void> => {
 	const runner = session.extensionRunner;
@@ -754,7 +764,7 @@ export class PiWebRuntime implements MailHost {
 			cwd,
 			agentDir: this.agentDir,
 			settingsManager,
-			extensionFactories: this.tripwireMode === "on" ? [this.tripwireGuard()] : [],
+			extensionFactories: [...MCP_EXTENSIONS, ...(this.tripwireMode === "on" ? [this.tripwireGuard()] : [])],
 		});
 		const modelRuntime = await this.refreshModelRuntime();
 		await resourceLoader.reload();

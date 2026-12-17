@@ -55,6 +55,8 @@ export async function startFauxSession(
 		faux?: RegisterFauxProviderOptions;
 		/** Extension sources by file name, loaded like ~/.pi/agent/extensions. */
 		extensions?: Record<string, string>;
+		/** Files written into the agent dir before the session starts, e.g. mcp.json. */
+		agentFiles?: Record<string, string>;
 		cwd?: string;
 	} = {},
 ): Promise<FauxSession> {
@@ -62,6 +64,9 @@ export async function startFauxSession(
 	if (options.extensions) {
 		await mkdir(join(agentDir, "extensions"), { recursive: true });
 		await Promise.all(Object.entries(options.extensions).map(([name, source]) => writeFile(join(agentDir, "extensions", name), source)));
+	}
+	if (options.agentFiles) {
+		await Promise.all(Object.entries(options.agentFiles).map(([name, source]) => writeFile(join(agentDir, name), source)));
 	}
 	const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") });
 	const faux = fauxProvider(options.faux);
